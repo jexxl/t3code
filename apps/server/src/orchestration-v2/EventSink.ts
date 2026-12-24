@@ -3,6 +3,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2StoredEvent,
@@ -127,6 +128,8 @@ export interface EventSinkV2Shape {
     >;
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
+    /** Drop session-scoped provider-thread.updated events whose native session no longer matches storage. */
+    readonly guardSessionScopedNativeThread?: boolean;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -145,6 +148,7 @@ export interface EventSinkV2Shape {
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
     readonly onlyIf?: Effect.Effect<boolean>;
+    readonly guardSessionScopedNativeThread?: boolean;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -508,6 +512,9 @@ const layerBase: Layer.Layer<
     const decodeStoredContextUsage = Schema.decodeUnknownEffect(
       Schema.fromJsonString(ThreadTokenUsageSnapshot),
     );
+    const decodeStoredAcpInstructions = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(OrchestrationV2ProviderThreadNativeMetadata.fields.acpInstructions),
+    );
     // The enclosing write span already traces this projection bookkeeping.
     const keepNewerContextUsage = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
@@ -519,10 +526,14 @@ const layerBase: Layer.Layer<
       const rows = yield* sql<{
         readonly context_usage: string | null;
         readonly updated_at: string | null;
+        readonly native_id: string | null;
+        readonly acp_instructions: string | null;
       }>`
         SELECT
           json_extract(payload_json, '$.contextUsage') AS context_usage,
-          json_extract(payload_json, '$.updatedAt') AS updated_at
+          json_extract(payload_json, '$.updatedAt') AS updated_at,
+          json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id,
+          json_extract(payload_json, '$.nativeMetadata.acpInstructions') AS acp_instructions
         FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = ${event.payload.id}
         LIMIT 1
@@ -539,15 +550,59 @@ const layerBase: Layer.Layer<
         stored.context_usage === null
           ? null
           : yield* decodeStoredContextUsage(stored.context_usage);
+      const sameNativeSession =
+        stored.native_id !== null && stored.native_id === event.payload.nativeThreadRef?.nativeId;
+      const storedAcpInstructions =
+        sameNativeSession && stored.acp_instructions !== null
+          ? yield* decodeStoredAcpInstructions(stored.acp_instructions)
+          : undefined;
       return {
         ...event,
         payload: {
           ...event.payload,
           contextUsage,
+          ...(storedAcpInstructions === undefined
+            ? {}
+            : {
+                nativeMetadata: {
+                  ...event.payload.nativeMetadata,
+                  acpInstructions: storedAcpInstructions,
+                },
+              }),
           // Keep the stored report's time, or the next older snapshot would look newer.
           ...(olderSnapshot && storedUpdatedAt !== null ? { updatedAt: storedUpdatedAt } : {}),
         },
       };
+    });
+
+    const guardSessionScopedProviderThreads = Effect.fnUntraced(function* (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      const kept: Array<OrchestrationV2DomainEvent> = [];
+      for (const event of events) {
+        if (
+          event.type === "provider-thread.updated" &&
+          event.runId == null &&
+          event.payload.nativeThreadRef?.nativeId != null
+        ) {
+          const rows = yield* sql<{ readonly native_id: string | null }>`
+            SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id
+            FROM orchestration_v2_projection_provider_threads
+            WHERE provider_thread_id = ${event.payload.id}
+            LIMIT 1
+          `;
+          const storedNativeId = rows[0]?.native_id;
+          if (
+            storedNativeId !== undefined &&
+            storedNativeId !== null &&
+            storedNativeId !== event.payload.nativeThreadRef.nativeId
+          ) {
+            continue;
+          }
+        }
+        kept.push(event);
+      }
+      return kept;
     });
 
     const normalizeEvents = (
@@ -806,9 +861,14 @@ const layerBase: Layer.Layer<
           }
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
+          const sessionGuarded =
+            input.guardSessionScopedNativeThread === true
+              ? yield* guardSessionScopedProviderThreads(input.events)
+              : input.events;
+          if (sessionGuarded.length === 0) return { committed: [], outcomes: [] };
           const events = input.updateDelegatedCompletionOnly
-            ? yield* updateDelegatedCompletionOnly(input.events, () => true)
-            : input.events;
+            ? yield* updateDelegatedCompletionOnly(sessionGuarded, () => true)
+            : sessionGuarded;
           const normalized = yield* normalizeEvents(
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)

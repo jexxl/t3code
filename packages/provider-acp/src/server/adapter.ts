@@ -10712,6 +10712,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             threadId: ThreadId | null,
             candidate: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           ) {
+            const previousSessionId = yield* Ref.get(activeSessionId);
             rememberTerminalEnvironment(
               candidate.sessionId,
               yield* readSessionTerminalEnvironment(threadId),
@@ -10719,6 +10720,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
+            if (previousSessionId !== null && previousSessionId !== candidate.sessionId) {
+              yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+                if (!current.has(previousSessionId)) return current;
+                const updated = new Map(current);
+                updated.delete(previousSessionId);
+                return updated;
+              });
+              yield* Ref.update(contextUsageBySessionId, (current) => {
+                if (!current.has(previousSessionId)) return current;
+                const updated = new Map(current);
+                updated.delete(previousSessionId);
+                return updated;
+              });
+              yield* Ref.update(nativeMetadataBySessionId, (current) => {
+                if (!current.has(previousSessionId)) return current;
+                const updated = new Map(current);
+                updated.delete(previousSessionId);
+                return updated;
+              });
+            }
             yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);
@@ -12394,27 +12415,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           if (
             compactionMarker === undefined &&
-            previousInstructionState === undefined &&
-            previousRuntimeInstructions === undefined
+            (previousInstructionState === undefined || previousRuntimeInstructions === undefined)
           ) {
-            // A new runtime for this session knows only what the provider thread recorded.
+            // Hydrate each missing in-memory cache independently from persisted digests.
             const stageOver = turnInput.providerThread.nativeMetadata ?? null;
             const recorded =
               (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId)?.acpInstructions ??
               stageOver?.acpInstructions;
-            const current = {
-              sessionId,
-              instructions: acpInstructionsDigest(instructionState),
-              runtimeInstructions: acpTextDigest(runtimeInstructions),
-            };
             if (recorded?.sessionId === sessionId) {
-              if (recorded.instructions === current.instructions) {
+              if (
+                previousInstructionState === undefined &&
+                recorded.instructions === acpInstructionsDigest(instructionState)
+              ) {
                 previousInstructionState = instructionState;
               }
-              if (recorded.runtimeInstructions === current.runtimeInstructions) {
+              if (
+                previousRuntimeInstructions === undefined &&
+                recorded.runtimeInstructions === acpTextDigest(runtimeInstructions)
+              ) {
                 previousRuntimeInstructions = runtimeInstructions;
               }
-            } else {
+            } else if (
+              previousInstructionState === undefined &&
+              previousRuntimeInstructions === undefined
+            ) {
               yield* recordInstructionDelivery(sessionId, () => ({ sessionId }), {
                 stageOver,
               });
@@ -13817,6 +13841,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return false;
         });
 
+        const turnMatchesNativeLineage = (
+          thread: OrchestrationV2ProviderThread,
+          turn: OrchestrationV2ProviderTurn,
+        ): boolean => {
+          const source = thread.nativeThreadRef?.nativeId;
+          const lineage = thread.nativeMetadata?.nativeLineageSessionIds;
+          const allowedSessions =
+            lineage !== undefined
+              ? new Set([...lineage, ...(source ? [source] : [])])
+              : thread.nativeConversationHeadRef === null
+                ? new Set(source ? [source] : [])
+                : undefined;
+          if (allowedSessions === undefined) return true;
+          if (turn.nativeThreadRef !== undefined) {
+            return (
+              turn.nativeThreadRef.nativeId !== null &&
+              allowedSessions.has(turn.nativeThreadRef.nativeId)
+            );
+          }
+          const refNativeId = turn.nativeTurnRef?.nativeId;
+          return (
+            refNativeId != null &&
+            [...allowedSessions].some((sessionId) => refNativeId.startsWith(`${sessionId}:turn:`))
+          );
+        };
+
         const forkBoundary = Effect.fn("AcpAdapter.forkBoundary")(function* (
           thread: OrchestrationV2ProviderThread,
           turn: OrchestrationV2ProviderTurn,
@@ -13832,17 +13882,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return;
           const select = fork.replyMessageId;
-          // Step numbers can repeat after a portable reset. Only a native rollback
-          // carries the old session's steps into the replacement.
-          if (select && thread.nativeConversationHeadRef === null) {
-            const source = thread.nativeThreadRef?.nativeId;
-            if (
-              turn.nativeThreadRef !== undefined
-                ? turn.nativeThreadRef.nativeId !== source
-                : !ref.nativeId.startsWith(`${source}:turn:`)
-            )
-              return;
-          }
+          // Step numbers can repeat after a portable reset. Only turns belonging to the
+          // current unbroken native lineage remain valid cuts.
+          if (select && !turnMatchesNativeLineage(thread, turn)) return;
           if (ref.strength === "strong") return { ref, meta: fork.forkMeta(ref.nativeId) };
           if (!select || !input.readTurnReplyRefs || thread.appThreadId === null) return;
           // openTextSegment scoped the message id to this turn even on older T3 builds.
@@ -14759,37 +14801,75 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       Effect.retry({ times: 1 }),
                     ));
                   const sourceSessionId = rollbackInput.providerThread.nativeThreadRef?.nativeId;
-                  const sourceInstructions =
-                    rollbackInput.providerThread.nativeMetadata?.acpInstructions;
-                  // A native rollback keeps the forked prefix's instructions; a fresh session holds none.
-                  const acpInstructions =
-                    retained !== undefined &&
-                    sourceSessionId != null &&
-                    sourceInstructions?.sessionId === sourceSessionId
-                      ? { ...sourceInstructions, sessionId: replacement.sessionId }
-                      : { sessionId: replacement.sessionId };
-                  yield* recordInstructionDelivery(replacement.sessionId, () => acpInstructions, {
-                    stageOver: rollbackInput.providerThread.nativeMetadata ?? null,
-                  });
+                  // Historical cuts may predate a mode/runtime-note change, and fresh sessions hold none.
+                  const acpInstructions = { sessionId: replacement.sessionId };
+                  const previousLineage =
+                    rollbackInput.providerThread.nativeMetadata?.nativeLineageSessionIds ??
+                    (sourceSessionId ? [sourceSessionId] : []);
+                  const nativeLineageSessionIds =
+                    retained !== undefined
+                      ? Array.from(new Set([...previousLineage, replacement.sessionId]))
+                      : [replacement.sessionId];
+                  const {
+                    forkHeadMessageId: previousForkHeadMessageId,
+                    ...baseReplacementMetadata
+                  } = rollbackInput.providerThread.nativeMetadata ?? {};
+                  const replacementMetadata: OrchestrationV2ProviderThreadNativeMetadata = {
+                    ...baseReplacementMetadata,
+                    ...(retained !== undefined && previousForkHeadMessageId !== undefined
+                      ? { forkHeadMessageId: previousForkHeadMessageId }
+                      : {}),
+                    itemIdentityVersion: 2 as const,
+                    nativeLineageSessionIds,
+                    acpInstructions,
+                  };
                   const now = yield* DateTime.now;
-                  return {
-                    providerThread: {
-                      ...rollbackInput.providerThread,
-                      nativeThreadRef: {
-                        driver,
-                        nativeId: replacement.sessionId,
-                        strength: "strong" as const,
-                      },
-                      nativeConversationHeadRef: retained?.head ?? null,
-                      nativeMetadata: {
-                        ...rollbackInput.providerThread.nativeMetadata,
-                        ...(!retained && { forkHeadMessageId: undefined }),
-                        itemIdentityVersion: 2 as const,
-                        acpInstructions,
-                      },
-                      status: "idle" as const,
-                      updatedAt: now,
+                  const targetRunOrdinal = rollbackInput.target.appRunOrdinal;
+                  const replacementProviderThread: OrchestrationV2ProviderThread = {
+                    ...rollbackInput.providerThread,
+                    nativeThreadRef: {
+                      driver,
+                      nativeId: replacement.sessionId,
+                      strength: "strong" as const,
                     },
+                    nativeConversationHeadRef: retained?.head ?? null,
+                    // Pre-rollback usage and ordinal count discarded turns; align with CheckpointRollbackService.
+                    contextUsage: null,
+                    lastRunOrdinal: targetRunOrdinal === 0 ? null : targetRunOrdinal,
+                    nativeMetadata: replacementMetadata,
+                    status: "idle" as const,
+                    updatedAt: now,
+                  };
+                  yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+                    const updated = new Map(current);
+                    if (sourceSessionId != null && sourceSessionId !== replacement.sessionId) {
+                      updated.delete(sourceSessionId);
+                    }
+                    updated.set(replacement.sessionId, replacementProviderThread);
+                    return updated;
+                  });
+                  yield* Ref.update(contextUsageBySessionId, (current) => {
+                    if (
+                      !current.has(replacement.sessionId) &&
+                      (sourceSessionId == null || !current.has(sourceSessionId))
+                    ) {
+                      return current;
+                    }
+                    const updated = new Map(current);
+                    if (sourceSessionId != null) updated.delete(sourceSessionId);
+                    updated.delete(replacement.sessionId);
+                    return updated;
+                  });
+                  yield* Ref.update(nativeMetadataBySessionId, (current) => {
+                    const updated = new Map(current);
+                    if (sourceSessionId != null && sourceSessionId !== replacement.sessionId) {
+                      updated.delete(sourceSessionId);
+                    }
+                    updated.set(replacement.sessionId, replacementMetadata);
+                    return updated;
+                  });
+                  return {
+                    providerThread: replacementProviderThread,
                     messages: [],
                     runtimeRequests: [],
                   };
@@ -14825,6 +14905,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (turn) => turn.providerThreadId === forkInput.sourceProviderThread.id,
                   );
                   const target = turns.find((turn) => turn.id === forkInput.providerTurnId);
+                  if (
+                    target !== undefined &&
+                    flavor.forkFromTurn?.replyMessageId !== undefined &&
+                    !turnMatchesNativeLineage(forkInput.sourceProviderThread, target)
+                  ) {
+                    return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail:
+                        "ACP session/fork cannot fork a turn outside the current native session lineage",
+                    });
+                  }
                   const atHead =
                     forkInput.providerTurnId === undefined ||
                     (target !== undefined && turns.every((turn) => turn.ordinal <= target.ordinal));
@@ -14860,8 +14951,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   itemIdentityVersion = 2;
                   const sourceInstructions =
                     forkInput.sourceProviderThread.nativeMetadata?.acpInstructions;
+                  // Only a verified head fork matches the source session's latest instruction digests.
                   const forkedInstructions =
-                    sourceInstructions?.sessionId === sourceSessionId
+                    atHead && sourceInstructions?.sessionId === sourceSessionId
                       ? { ...sourceInstructions, sessionId: forked.sessionId }
                       : undefined;
                   const now = yield* DateTime.now;

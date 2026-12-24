@@ -1290,6 +1290,7 @@ describe("AcpAdapter", () => {
           instanceId,
           capabilities: new Set(["preview"]),
         });
+        let runOrdinal = 0;
         const attach = Effect.fn("instructionReattach.attach")(function* (
           usedTokens: ReadonlyArray<number> = [],
         ) {
@@ -1323,13 +1324,22 @@ describe("AcpAdapter", () => {
               readonly nativeThreadHasTurns?: boolean;
             },
           ) {
-            const input = yield* acp.turnInputFor(providerThread, messageText, 1, threadId);
+            const currentOrdinal = ++runOrdinal;
+            const input = yield* acp.turnInputFor(
+              providerThread,
+              messageText,
+              currentOrdinal,
+              threadId,
+            );
             yield* acp.harness.session.startTurn({
               ...input,
               nativeThreadHasTurns: extra?.nativeThreadHasTurns ?? true,
               ...(extra?.agentFeedback === undefined ? {} : { agentFeedback: extra.agentFeedback }),
             });
-            yield* acp.harness.awaitEventOf("turn.terminal");
+            yield* acp.harness.awaitEventOf(
+              "turn.terminal",
+              (e) => e.runOrdinal === currentOrdinal,
+            );
             const prompt = promptTextBlocks(acp.controller().prompts().at(-1))
               .map((block) => block.text)
               .join("\n");
@@ -1360,19 +1370,27 @@ describe("AcpAdapter", () => {
         const afterRestart = yield* reattached.runOn(delivered.providerThread, "After restart.");
         assert.equal(afterRestart.prompt, "After restart.");
 
-        // A changed runtime note is resent without duplicating <t3_code_instructions>.
-        const changedFeedback = yield* (yield* attach()).runOn(
+        // A changed runtime note is resent without duplicating <t3_code_instructions>,
+        // and a second consecutive prompt on the same adapter sends neither block.
+        const partialAdapter = yield* attach();
+        const changedFeedback = yield* partialAdapter.runOn(
           afterRestart.providerThread,
           "With feedback.",
           { agentFeedback: "auto" },
         );
         assert.isFalse(changedFeedback.sentInstructions);
         assert.isTrue(changedFeedback.sentRuntime);
+        const followUpOnSameAdapter = yield* partialAdapter.runOn(
+          changedFeedback.providerThread,
+          "Second prompt after partial change.",
+          { agentFeedback: "auto" },
+        );
+        assert.equal(followUpOnSameAdapter.prompt, "Second prompt after partial change.");
 
         // A >50% context drop across a re-attach (silent compaction) resends instructions next turn.
         const silentDrop = yield* attach([31_382]);
         const summarized = yield* silentDrop.runOn(
-          changedFeedback.providerThread,
+          followUpOnSameAdapter.providerThread,
           "Summarized turn.",
           { agentFeedback: "auto" },
         );

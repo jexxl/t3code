@@ -1119,7 +1119,125 @@ describe("AntigravityAdapter session open", () => {
       assert.deepEqual(cuts, [cut, cut, cut]);
       assert.equal(snapshot.providerThread.nativeThreadRef?.nativeId, `${SESSION_ID}-fork`);
       assert.equal(snapshot.providerThread.nativeConversationHeadRef?.nativeId, "step-10");
+      // Historical cuts do not inherit later instruction digests.
+      assert.isUndefined(branch.nativeMetadata?.acpInstructions);
+      assert.deepEqual(snapshot.providerThread.nativeMetadata?.acpInstructions, {
+        sessionId: `${SESSION_ID}-fork`,
+      });
+      // Late updates on the discarded native session must not publish stale snapshots.
+      const beforeLateUpdate = agy.harness.eventsOf("provider_thread.updated").length;
+      yield* agy
+        .controller()
+        .emitSessionUpdate(
+          { sessionUpdate: "usage_update", used: 42_000, size: 1_048_576 },
+          SESSION_ID,
+        );
+      const afterLateUpdate = agy.harness
+        .eventsOf("provider_thread.updated")
+        .slice(beforeLateUpdate);
+      assert.isFalse(
+        afterLateUpdate.some((e) => e.providerThread.nativeThreadRef?.nativeId === SESSION_ID),
+      );
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "rejects pre-reset turns after a portable reset followed by a native rollback and clears stale fork metadata",
+    () =>
+      Effect.gen(function* () {
+        let nextSession = 2;
+        let failFork = false;
+        let step = 8;
+        const agy = yield* openAgyHarness({
+          runtime: {
+            initializeResult: agyInit("1.6.2", {
+              agentCapabilities: { loadSession: true, sessionCapabilities: { fork: {} } },
+            }),
+            onNewSession: () => Effect.succeed(agyStartResult(`session-${nextSession++}`)),
+            onPrompt: Effect.fn("lineageReply")(function* (_prompt, _options, ctrl) {
+              yield* ctrl.emitSessionUpdate({
+                sessionUpdate: "agent_message_chunk",
+                messageId: `step-${step}`,
+                content: { type: "text", text: "reply" },
+              });
+              step += 4;
+              return END_TURN;
+            }),
+            onForkSession: (id) =>
+              failFork
+                ? Effect.fail(acpRequestError({ code: -32000, message: "fork rejected" }))
+                : Effect.succeed(agyStartResult(`${id}-fork`)),
+          },
+        });
+        yield* agy.thread.turn("s1 turn 1");
+        const preResetTurn = agy.harness.providerTurns()[0]!;
+        // Force a fresh-session fallback rollback (portable reset) on a thread with stale forkHeadMessageId.
+        failFork = true;
+        const reset = yield* agy.thread.rollback({
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("reset:1"),
+          appRunOrdinal: 1,
+          providerTurn: preResetTurn,
+        });
+        assert.isNull(reset.providerThread.nativeConversationHeadRef);
+        assert.isNull(reset.providerThread.contextUsage);
+        assert.equal(reset.providerThread.lastRunOrdinal, 1);
+        assert.isUndefined(reset.providerThread.nativeMetadata?.forkHeadMessageId);
+        const resetSessionId = reset.providerThread.nativeThreadRef!.nativeId!;
+        assert.deepEqual(reset.providerThread.nativeMetadata?.nativeLineageSessionIds, [
+          resetSessionId,
+        ]);
+
+        // Even when preResetTurn is the only/highest turn passed, a head fork outside the lineage fails.
+        const staleHeadFork = yield* Effect.exit(
+          agy.harness.session.forkThread({
+            sourceProviderThread: reset.providerThread,
+            sourceProviderTurns: [preResetTurn],
+            targetThreadId: ThreadId.make("thread-stale-head-fork"),
+            modelSelection: agy.modelSelection,
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: process.cwd(),
+            }),
+            providerTurnId: preResetTurn.id,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(staleHeadFork));
+
+        // Run a turn directly on that first post-reset session, then do a native rollback.
+        failFork = false;
+        step = 8;
+        yield* agy.thread.turn("s2 turn 1");
+        assert.isUndefined(agy.thread.currentProviderThread().nativeMetadata?.forkHeadMessageId);
+        const postResetTurn = agy.harness.providerTurns().at(-1)!;
+        const nativeRewind = yield* agy.thread.rollback({
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("rewind:2"),
+          appRunOrdinal: 2,
+          providerTurn: postResetTurn,
+        });
+        assert.equal(nativeRewind.providerThread.nativeConversationHeadRef?.nativeId, "step-8");
+        assert.isNull(nativeRewind.providerThread.contextUsage);
+        assert.equal(nativeRewind.providerThread.lastRunOrdinal, 2);
+        assert.deepEqual(nativeRewind.providerThread.nativeMetadata?.nativeLineageSessionIds, [
+          resetSessionId,
+          `${resetSessionId}-fork`,
+        ]);
+
+        // Now attempting to roll back to preResetTurn (from S1) must NOT fork the S2 lineage.
+        const rejectedPreReset = yield* agy.harness.session.rollbackThread({
+          providerThread: nativeRewind.providerThread,
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("rewind:pre-reset"),
+            appRunOrdinal: 1,
+            providerTurn: preResetTurn,
+          },
+          providerThreadTurns: [preResetTurn, postResetTurn],
+        });
+        assert.isNull(rejectedPreReset.providerThread.nativeConversationHeadRef);
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("keeps an opened session open for 30 minutes of idle", () =>

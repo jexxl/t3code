@@ -970,6 +970,10 @@ export const layer: Layer.Layer<
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
+                  ...(input.event.type === "provider_thread.updated" &&
+                  input.event.sessionScoped === true
+                    ? { guardSessionScopedNativeThread: true }
+                    : {}),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...(input.event.type === "steer.updated" &&

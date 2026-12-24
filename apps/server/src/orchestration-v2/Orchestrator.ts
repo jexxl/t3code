@@ -10281,10 +10281,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : recordedCapabilities;
     // A rollback without a retained native head swaps in an empty native session.
+    const sourceLineage = sourceProviderThread?.nativeMetadata?.nativeLineageSessionIds;
+    const sourceTurnOutsideLineage =
+      sourceLineage !== undefined &&
+      sourceProviderTurn !== undefined &&
+      (sourceProviderTurn.nativeThreadRef !== undefined
+        ? sourceProviderTurn.nativeThreadRef.nativeId === null ||
+          !sourceLineage.includes(sourceProviderTurn.nativeThreadRef.nativeId)
+        : sourceProviderTurn.nativeTurnRef?.strength === "weak" &&
+          sourceProviderTurn.nativeTurnRef.nativeId !== null &&
+          !sourceLineage.some((sessionId) =>
+            sourceProviderTurn.nativeTurnRef!.nativeId!.startsWith(`${sessionId}:turn:`),
+          ));
     const sourceSessionLostForkHistory =
-      !forkCapabilities.checkpointing.providerCanRollbackConversation &&
-      sourceProviderThread?.nativeConversationHeadRef == null &&
-      sourceRunsAfterFork.some((run) => run.status === "rolled_back");
+      sourceTurnOutsideLineage ||
+      (!forkCapabilities.checkpointing.providerCanRollbackConversation &&
+        sourceProviderThread?.nativeConversationHeadRef == null &&
+        sourceRunsAfterFork.some((run) => run.status === "rolled_back"));
     const forkExecution =
       pendingForkTransfer === undefined || sourceRun === null
         ? null

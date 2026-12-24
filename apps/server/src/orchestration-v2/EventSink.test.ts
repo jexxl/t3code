@@ -331,6 +331,105 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     });
     yield* compacted.settle;
     assert.isUndefined(yield* compacted.storedUsage);
+
+    // Late instruction-state metadata survives older run snapshots and run settlement on the same native session.
+    const instrThreadId = ProviderThreadId.make("acp-instr-race");
+    const instrBase: OrchestrationV2ProviderThread = {
+      ...providerThread,
+      id: instrThreadId,
+      nativeThreadRef: {
+        driver: providerThread.driver,
+        nativeId: "native-1",
+        strength: "strong",
+      },
+      nativeMetadata: {
+        acpInstructions: { sessionId: "native-1", instructions: "old-digest" },
+      },
+    };
+    yield* sink.write({
+      events: [
+        providerThreadUpdate(
+          "acp-instr-report",
+          {
+            ...instrBase,
+            status: "idle",
+            nativeMetadata: {
+              acpInstructions: { sessionId: "native-1", instructions: "new-digest" },
+            },
+            updatedAt: at(11),
+          },
+          false,
+        ),
+      ],
+    });
+    yield* sink.write({
+      events: [
+        providerThreadUpdate("acp-instr-closing", { ...instrBase, updatedAt: at(10) }, true),
+      ],
+    });
+    yield* sink.writeWithEffects({
+      keepStoredContextUsage: true,
+      effects: [],
+      events: [
+        providerThreadUpdate(
+          "acp-instr-settle",
+          { ...instrBase, status: "idle", updatedAt: at(15) },
+          false,
+        ),
+      ],
+    });
+    const storedInstrThread = (yield* projections.getThreadRecords(threadId, [
+      "providerThreads",
+    ])).providerThreads.find((candidate) => candidate.id === instrThreadId);
+    assert.deepEqual(storedInstrThread?.nativeMetadata?.acpInstructions, {
+      sessionId: "native-1",
+      instructions: "new-digest",
+    });
+
+    // A queued session-scoped update for a superseded native session cannot overwrite a rollback.
+    yield* sink.write({
+      events: [
+        providerThreadUpdate(
+          "acp-rollback-commit",
+          {
+            ...instrBase,
+            nativeThreadRef: {
+              driver: providerThread.driver,
+              nativeId: "native-2-fork",
+              strength: "strong",
+            },
+            status: "idle",
+            updatedAt: at(20),
+          },
+          false,
+        ),
+      ],
+    });
+    const droppedStale = yield* sink.write({
+      guardSessionScopedNativeThread: true,
+      events: [
+        providerThreadUpdate(
+          "acp-queued-stale",
+          {
+            ...instrBase,
+            nativeThreadRef: {
+              driver: providerThread.driver,
+              nativeId: "native-1",
+              strength: "strong",
+            },
+            contextUsage: { usedTokens: 99_999 },
+            status: "idle",
+            updatedAt: at(25),
+          },
+          false,
+        ),
+      ],
+    });
+    assert.lengthOf(droppedStale, 0);
+    const afterStaleAttempt = (yield* projections.getThreadRecords(threadId, [
+      "providerThreads",
+    ])).providerThreads.find((candidate) => candidate.id === instrThreadId);
+    assert.equal(afterStaleAttempt?.nativeThreadRef?.nativeId, "native-2-fork");
   }).pipe(Effect.provide(layer)),
 );
 
