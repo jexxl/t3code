@@ -152,6 +152,26 @@ export const OpenInPicker = memo(function OpenInPicker({
     return (await result)._tag === "Success";
   };
 
+  const canOpenInDefaultApp =
+    openInCwdIsFile &&
+    remote.mode === "local-exec" &&
+    canOpenEditor &&
+    availableEditors.includes("file-manager");
+
+  const openInDefaultApp = async (): Promise<boolean> => {
+    if (!openInCwd || !canOpenInDefaultApp) return false;
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+    const result = openInEditorMutation({
+      environmentId,
+      input: {
+        cwd: openInCwd,
+        editor: "file-manager",
+        position: {},
+      },
+    });
+    return (await result)._tag === "Success";
+  };
+
   const backgroundThread = use(BackgroundThreadContext);
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
@@ -180,7 +200,21 @@ export const OpenInPicker = memo(function OpenInPicker({
         </MenuItem>
       ) : (
         <>
-          {options.length === 0 && (
+          {canOpenInDefaultApp && (
+            <MenuItem
+              density={presentation === "menu" ? "touch" : "default"}
+              disabled={!openInCwd || !canOpenEditor}
+              onClick={() => {
+                void openInDefaultApp();
+              }}
+            >
+              <SquareArrowOutUpRightIcon aria-hidden="true" className="text-muted-foreground" />
+              <MenuItemLabel>
+                <T>Open in default app</T>
+              </MenuItemLabel>
+            </MenuItem>
+          )}
+          {options.length === 0 && !canOpenInDefaultApp && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               <T>No installed editors found</T>
             </MenuItem>
