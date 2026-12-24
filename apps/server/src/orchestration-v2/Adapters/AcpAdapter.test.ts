@@ -1278,6 +1278,121 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "keeps delivered ACP instructions across re-attaches and resends after silent compaction",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-instruction-reattach");
+        const threadId = ThreadId.make("thread-acp-instruction-reattach");
+        yield* setMcpSession({
+          id: "instruction-reattach",
+          threadId,
+          instanceId,
+          capabilities: new Set(["preview"]),
+        });
+        const attach = Effect.fn("instructionReattach.attach")(function* (
+          usedTokens: ReadonlyArray<number> = [],
+        ) {
+          let index = 0;
+          const acp = yield* openAcpHarness({
+            instanceId,
+            threadId,
+            ensureThread: false,
+            flavor: { supportsCompaction: true },
+            runtime: {
+              onPrompt: Effect.fn("instructionReattach.onPrompt")(
+                function* (_prompt, _options, ctrl) {
+                  const used = usedTokens[index++];
+                  if (used !== undefined) {
+                    yield* ctrl.emitSessionUpdate({
+                      sessionUpdate: "usage_update",
+                      used,
+                      size: 1_048_576,
+                    });
+                  }
+                  return END_TURN;
+                },
+              ),
+            },
+          });
+          const runOn = Effect.fn("instructionReattach.runOn")(function* (
+            providerThread: OrchestrationV2ProviderThread,
+            messageText: string,
+            extra?: {
+              readonly agentFeedback?: "auto";
+              readonly nativeThreadHasTurns?: boolean;
+            },
+          ) {
+            const input = yield* acp.turnInputFor(providerThread, messageText, 1, threadId);
+            yield* acp.harness.session.startTurn({
+              ...input,
+              nativeThreadHasTurns: extra?.nativeThreadHasTurns ?? true,
+              ...(extra?.agentFeedback === undefined ? {} : { agentFeedback: extra.agentFeedback }),
+            });
+            yield* acp.harness.awaitEventOf("turn.terminal");
+            const prompt = promptTextBlocks(acp.controller().prompts().at(-1))
+              .map((block) => block.text)
+              .join("\n");
+            const persisted =
+              acp.eventsOf("provider_thread.updated").at(-1)?.providerThread ?? providerThread;
+            return {
+              prompt,
+              sentInstructions: prompt.includes("<t3_code_instructions>"),
+              sentRuntime: prompt.includes("<runtime_info>"),
+              providerThread: persisted,
+            };
+          });
+          return { acp, runOn };
+        });
+
+        const first = yield* attach([511_423]);
+        const initialThread = yield* first.acp.harness.ensureThread();
+        const delivered = yield* first.runOn(
+          initialThread.currentProviderThread(),
+          "First request.",
+          { nativeThreadHasTurns: false },
+        );
+        assert.isTrue(delivered.sentInstructions);
+        assert.isTrue(delivered.sentRuntime);
+
+        // A brand new adapter (after idle release or restart) sends neither block when unchanged.
+        const reattached = yield* attach();
+        const afterRestart = yield* reattached.runOn(delivered.providerThread, "After restart.");
+        assert.equal(afterRestart.prompt, "After restart.");
+
+        // A changed runtime note is resent without duplicating <t3_code_instructions>.
+        const changedFeedback = yield* (yield* attach()).runOn(
+          afterRestart.providerThread,
+          "With feedback.",
+          { agentFeedback: "auto" },
+        );
+        assert.isFalse(changedFeedback.sentInstructions);
+        assert.isTrue(changedFeedback.sentRuntime);
+
+        // A >50% context drop across a re-attach (silent compaction) resends instructions next turn.
+        const silentDrop = yield* attach([31_382]);
+        const summarized = yield* silentDrop.runOn(
+          changedFeedback.providerThread,
+          "Summarized turn.",
+          { agentFeedback: "auto" },
+        );
+        assert.isFalse(summarized.sentInstructions);
+        const afterSummary = yield* (yield* attach()).runOn(
+          summarized.providerThread,
+          "After summary.",
+          { agentFeedback: "auto" },
+        );
+        assert.isTrue(afterSummary.sentInstructions);
+        assert.isTrue(afterSummary.sentRuntime);
+        assert.equal(
+          (yield* (yield* attach()).runOn(afterSummary.providerThread, "Steady.", {
+            agentFeedback: "auto",
+          })).prompt,
+          "Steady.",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("sends a bare /compact prompt and clears context usage", () =>
     Effect.gen(function* () {
       const commandsReady = yield* Deferred.make<void>();
