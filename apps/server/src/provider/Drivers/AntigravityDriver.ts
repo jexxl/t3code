@@ -1202,6 +1202,7 @@ export const AntigravityDriver: ProviderDriver<
       instanceId,
       driver: DRIVER,
       checksVersionAtHandshake: true,
+      canRecoverForkBoundary: true,
       getCapabilities: () =>
         supportsNativeGoals.pipe(
           Effect.map((nativeGoals) => ({
