@@ -82,8 +82,8 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<pre><code class="language-ts" data-code-meta="title=&#x22;a.ts&#x22;">const a = 1;\n</code></pre>',
   ],
   [
-    "Cost ~5 and ~~gone~~ in an answer.",
-    '<p dir="ltr">Cost ~5 and <del>gone</del> in an answer.</p>',
+    "Cost ~5 to ~10, `01`~`03` and `01`~`03` and ~~gone~~ in an answer.",
+    '<p dir="ltr">Cost ~5 to ~10, <code data-inline-code="" dir="ltr">01</code>~<code data-inline-code="" dir="ltr">03</code> and <code data-inline-code="" dir="ltr">01</code>~<code data-inline-code="" dir="ltr">03</code> and <del>gone</del> in an answer.</p>',
   ],
   [
     "<details>\n<summary>More</summary>\n\nHidden **bold**\n\n</details>",
@@ -454,7 +454,7 @@ describe("wordsHast", () => {
         kind: "reference" as const,
       }));
     const html = wordsHtml(
-      "See #12 and `#13`.\n\n![shot](/api/attachments/1) [log](/api/attachments/2)",
+      "See #12, ~old~, and `#13`.\n\n![shot](/api/attachments/1) [log](/api/attachments/2)",
       {
         extensions: {
           changeRequest: { provider: "github", url: "https://forge.dev/o/r/pull/1", autolinks },
@@ -464,6 +464,7 @@ describe("wordsHast", () => {
     expect(html).toContain(
       '<a href="https://forge.dev/o/r/pull/12" data-pull-request-autolink="reference">#12</a>',
     );
+    expect(html).toContain("<del>old</del>");
     expect(html).toContain('<code data-inline-code="" dir="ltr">#13</code>');
     expect(html).toContain('src="https://forge.dev/api/attachments/1"');
     expect(html).toContain('href="https://forge.dev/api/attachments/2"');
