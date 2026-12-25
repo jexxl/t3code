@@ -170,11 +170,11 @@ const PREVIEW_MARKDOWN = {
   breaks: false,
   escapeHtml: false,
   insights: false,
-  extensions: NO_EXTENSIONS,
+  extensions: { singleTilde: true },
 };
 const GITHUB_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
-  extensions: { githubEmoji: true },
+  extensions: { githubEmoji: true, singleTilde: true },
 };
 
 /** Tags whose text a one-line preview keeps apart from its neighbours. */

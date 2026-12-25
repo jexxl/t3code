@@ -184,7 +184,12 @@ export function markdownPlainText(
   markdown: string,
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ): string {
-  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
+  return markdownNodeText(
+    markdownTree(renderCodexDirectivesForCopy(markdown), {
+      ...options,
+      singleTilde: options?.singleTilde ?? false,
+    }),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }

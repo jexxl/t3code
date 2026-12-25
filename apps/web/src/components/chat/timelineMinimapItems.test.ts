@@ -37,14 +37,15 @@ describe("resolveTimelineMinimapPreview", () => {
       "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py and math.ts cover this now?",
     );
   });
-  it("keeps single tildes as the user message bubble shows them", () => {
+  it("keeps single tildes as chat message bubbles show them", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
       userText: "Deploy takes 2~3 days, review 4~5 days",
-      assistantText: null,
+      assistantText: "目前 `01`~`03` (607 MB)，可能还需往 `01`~`03` 补充",
     });
     expect(preview?.userText).toBe("Deploy takes 2~3 days, review 4~5 days");
+    expect(preview?.assistantText).toBe("目前 01~03 (607 MB)，可能还需往 01~03 补充");
   });
   it("leaves out a GitHub alert marker the message shows as the callout's label", () => {
     const preview = resolveTimelineMinimapPreview({

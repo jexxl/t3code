@@ -27,6 +27,9 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
     "Check the logs.\n[!TIP] Keep this.",
   );
+  expect(readAloudText("Deploy takes 2~3 days, review 4~5 days and ~~old~~.", true)).toBe(
+    "Deploy takes 2~3 days, review 4~5 days and old.",
+  );
 });
 
 it("skips unreferenced footnotes without shifting the source of the following words", () => {
