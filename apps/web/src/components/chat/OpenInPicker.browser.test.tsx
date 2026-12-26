@@ -13,6 +13,7 @@ import type { RemoteOpenState } from "../../remoteOpen";
 const state = vi.hoisted(() => ({
   allowed: new Set<string>(),
   remote: { mode: "local-exec" } as RemoteOpenState,
+  remoteResolved: true,
   clientEditors: ["vscode"] as readonly EditorId[],
   run: vi.fn(),
   openUrl: vi.fn(),
@@ -74,6 +75,7 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
 vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   ...(await importOriginal()),
   useRemoteOpenState: () => state.remote,
+  useRemoteOpenResolution: () => ({ state: state.remote, isResolved: state.remoteResolved }),
   useRemoteCapableEditors: () => state.clientEditors,
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
   openRemoteEditorUrl: state.openUrl,
@@ -93,6 +95,7 @@ const editors: readonly EditorId[] = ["vscode"];
 async function setup() {
   state.allowed.clear();
   state.remote = { mode: "local-exec" };
+  state.remoteResolved = true;
   state.clientEditors = editors;
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.openUrl.mockReset().mockResolvedValue(true);
@@ -113,7 +116,11 @@ async function setup() {
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
-    { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
+    {
+      openInCwd = "/work/project",
+      openInCwdIsFile = false,
+      fileManagerAction = "open" as FileManagerAction,
+    } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
@@ -123,6 +130,7 @@ async function setup() {
           openFavoriteEditorShortcutLabel={null}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
+          openInCwdIsFile={openInCwdIsFile}
           fileManagerAction={fileManagerAction}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
@@ -243,6 +251,45 @@ describe("no detected editor", () => {
 
     await renderPicker([]);
     expect(primaryButton().querySelector("svg")).not.toBeNull();
+  });
+});
+
+describe("default app file action", () => {
+  it("exposes Open in default app only when local-exec is resolved and respects revocation", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, menuItems, click } = fixture;
+    state.allowed.add(selected);
+    const fileEditors: readonly EditorId[] = ["vscode", "file-manager"];
+
+    state.remoteResolved = false;
+    await renderPicker(fileEditors, false, { openInCwd: "/work/doc.pdf", openInCwdIsFile: true });
+    await click(byLabel("Choose editor"));
+    expect(menuItems().some((item) => item.textContent?.includes("Open in default app"))).toBe(
+      false,
+    );
+    await click(byLabel("Choose editor"));
+
+    state.remoteResolved = true;
+    await renderPicker(fileEditors, false, { openInCwd: "/work/doc.pdf", openInCwdIsFile: true });
+    await click(byLabel("Choose editor"));
+    const defaultAppItem = menuItems().find((item) =>
+      item.textContent?.includes("Open in default app"),
+    );
+    expect(defaultAppItem).toBeDefined();
+    await click(defaultAppItem!);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/doc.pdf", editor: "file-manager", position: {} },
+    });
+
+    state.run.mockClear();
+    await click(byLabel("Choose editor"));
+    const itemBeforeRevoke = menuItems().find((item) =>
+      item.textContent?.includes("Open in default app"),
+    );
+    state.allowed.delete(selected);
+    await click(itemBeforeRevoke!);
+    expect(state.run).not.toHaveBeenCalled();
   });
 });
 

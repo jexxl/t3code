@@ -47,16 +47,20 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          elif [[ -n "$INPUT_VERSION" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ -z "$INPUT_VERSION" ]]; then
+              echo "Manual workflow_dispatch requires an explicit version input (e.g. 0.1.18-fork.1)." >&2
+              exit 1
+            fi
             version="${INPUT_VERSION#v}"
+          elif [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
           else
-            echo "Manual workflow_dispatch requires an explicit version input (e.g. 0.1.18-fork.1)." >&2
+            echo "Unsupported trigger: $GITHUB_EVENT_NAME ($GITHUB_REF_TYPE)." >&2
             exit 1
           fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid version: $version" >&2
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-fork\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Invalid fork release version (expected X.Y.Z-fork.N): $version" >&2
             exit 1
           fi
 
@@ -330,9 +334,16 @@ jobs:
             exit 1
           fi
           cp "${installers[@]}" release-publish/
-          for extra in release/*.blockmap release/latest.yml; do
-            cp "$extra" release-publish/
-          done
+          blockmaps=(release/*.blockmap)
+          if [[ ${#blockmaps[@]} -eq 0 ]]; then
+            echo "No Windows installer blockmap was produced." >&2
+            exit 1
+          fi
+          if [[ ! -f release/latest.yml ]]; then
+            echo "No Windows updater latest.yml was produced." >&2
+            exit 1
+          fi
+          cp "${blockmaps[@]}" release/latest.yml release-publish/
 
       - name: Upload Windows desktop installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -6,6 +6,7 @@ import {
   pullRequestCommentPreview,
   pullRequestFootnoteExtensions,
   pullRequestMarkdownExtensions,
+  pullRequestSingleTildeExtensions,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "./pullRequestMarkdown.logic";
@@ -213,5 +214,27 @@ describe("pullRequestCommentPreview", () => {
     ["Mark ~obsolete~ and ~~removed~~.", "Mark obsolete and removed."],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
+  });
+});
+
+describe("pullRequestSingleTildeExtensions", () => {
+  it("enables single-tilde strikethrough for issues and previews while preserving cache identity", () => {
+    const bare = pullRequestSingleTildeExtensions(undefined);
+    expect(bare).toEqual({ singleTilde: true });
+    expect(pullRequestSingleTildeExtensions(undefined)).toBe(bare);
+
+    const mediaOnly = { mediaPage: { provider: "github", url: "https://github.com/o/r/issues/1" } };
+    const wrapped = pullRequestSingleTildeExtensions(mediaOnly);
+    expect(wrapped).toEqual({ ...mediaOnly, singleTilde: true });
+    expect(pullRequestSingleTildeExtensions(mediaOnly)).toBe(wrapped);
+
+    const tree = wordsHast("Mark ~obsolete~.", {
+      math: false,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions: wrapped,
+    });
+    expect(JSON.stringify(tree)).toContain('"tagName":"del"');
   });
 });

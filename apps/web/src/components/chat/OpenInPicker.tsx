@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -23,6 +27,7 @@ import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 import { Group, GroupSeparator } from "../ui/group";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuShortcut, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
@@ -147,15 +152,28 @@ export const OpenInPicker = memo(function OpenInPicker({
   const openInDefaultApp = async (): Promise<boolean> => {
     if (!openInCwd || !canOpenInDefaultApp) return false;
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
-    const result = openInEditorMutation({
+    const reportFailure = (error: unknown) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Unable to open file`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
+        }),
+      );
+      return false;
+    };
+    return openInEditorMutation({
       environmentId,
       input: {
         cwd: openInCwd,
         editor: "file-manager",
         position: {},
       },
-    });
-    return (await result)._tag === "Success";
+    }).then((result) => {
+      if (result._tag === "Success") return true;
+      if (isAtomCommandInterrupted(result)) return false;
+      return reportFailure(squashAtomCommandFailure(result));
+    }, reportFailure);
   };
 
   const backgroundThread = use(BackgroundThreadContext);
