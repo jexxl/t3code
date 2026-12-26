@@ -8,6 +8,7 @@ import {
   sortInboxThreadsByReturn,
 } from "./threadInbox.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
+import { planThreadUndo } from "./threadUndo.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -203,6 +204,40 @@ describe("sortInboxThreadsByReturn", () => {
     ]);
     const idle = { ...origin, id: ThreadId.make("idle"), latestRun: null, activeOrderKey: null };
     expect(order([idle, other, child])).toEqual(["other", "idle", "child"]);
+  });
+
+  it("moves an older thread to the top on a newer user message even before a run completes", () => {
+    const older = {
+      ...thread("older", false),
+      createdAt: at(8),
+      latestUserAuthoredMessageAt: at(12),
+      activeOrderKey: "t",
+      activeOrderAt: at(10),
+    };
+    const newer = { ...thread("newer", false), createdAt: at(11) };
+    expect(sortInboxThreadsByReturn([older, newer]).map((entry) => entry.id)).toEqual([
+      "older",
+      "newer",
+    ]);
+  });
+
+  it("does not resurrect an expired manual placement when undoing settle", () => {
+    const expired = {
+      ...thread("expired", false),
+      createdAt: at(8),
+      activeOrderKey: "z",
+      activeOrderAt: at(9),
+      latestUserAuthoredMessageAt: at(10),
+    };
+    expect(planThreadUndo("settle", expired, { now: at(11) })).toEqual([
+      { action: "unsettle", restoreUnsettledAt: null },
+    ]);
+
+    const active = { ...expired, activeOrderAt: at(11) };
+    expect(planThreadUndo("settle", active, { now: at(12) })).toEqual([
+      { action: "unsettle", restoreUnsettledAt: null },
+      { action: "reorderActive", orderKey: "z" },
+    ]);
   });
 });
 

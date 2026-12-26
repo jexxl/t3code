@@ -485,7 +485,7 @@ function deriveSidebarReorderKeys(input: {
   );
   for (const [thread, key] of activeSortKeys(
     input.activeThreads,
-    input.workingShelfEnabled ? inboxActiveOrder(input.inboxReturnAt) : undefined,
+    inboxActiveOrder(input.workingShelfEnabled ? input.inboxReturnAt : undefined),
     input.visibleThreads,
   )) {
     activeKeysById.set(threadShellKey(thread), key);

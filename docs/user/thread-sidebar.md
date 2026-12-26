@@ -49,7 +49,7 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are actively running—or waiting on subagents, watched PRs, or monitors—collapse into a **Working** section below Active, and return to the top of Active when they finish, fail, or need input. Threads in a group (beta) stay with their group in Active or Pinned.
 
-On web and desktop, drag a thread in **Active** to change its position. When a thread returns from **Working**, it goes to the top of **Active**. The other threads keep their order.
+On web and desktop, drag a thread in **Active** to change its position. Ungrouped threads follow recent activity whether **Working** is on or off: a manually placed thread stays in place until it gets newer activity or returns from **Working**, when it moves back to the top of **Active** (below any thread groups). The other threads keep their order.
 
 ### Thread groups (beta)
 

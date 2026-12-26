@@ -329,8 +329,18 @@ describe("search lists ranked matches", () => {
 describe("getThreadListOrderedSection", () => {
   it("uses each saved order and excludes settled, snoozed, and archived rows", () => {
     const threads = [
-      makeThread({ id: ThreadId.make("active-later"), title: "Later", activeOrderKey: "t" }),
-      makeThread({ id: ThreadId.make("active-first"), title: "First", activeOrderKey: "f" }),
+      makeThread({
+        id: ThreadId.make("active-later"),
+        title: "Later",
+        activeOrderKey: "t",
+        activeOrderAt: NOW,
+      }),
+      makeThread({
+        id: ThreadId.make("active-first"),
+        title: "First",
+        activeOrderKey: "f",
+        activeOrderAt: NOW,
+      }),
       makeThread({ id: ThreadId.make("active-new"), title: "New" }),
       makeThread({
         id: ThreadId.make("pinned-later"),
@@ -872,7 +882,9 @@ describe("pending mobile thread moves", () => {
         `${row.environmentId}:${row.id}` === assignment.id
           ? {
               ...row,
-              [section === "pinned" ? "pinOrderKey" : "activeOrderKey"]: assignment.orderKey,
+              ...(section === "pinned"
+                ? { pinOrderKey: assignment.orderKey }
+                : { activeOrderKey: assignment.orderKey, activeOrderAt: NOW }),
             }
           : row,
       );
@@ -1370,7 +1382,13 @@ describe("Working section beta", () => {
     expect(layout.workingShelfHeaderIndex).toBe(4);
 
     const off = build({ workingShelfEnabled: false });
-    expect(ids(off)).toContain("working");
+    expect(ids(off)).toEqual([
+      "pinned-working",
+      "finished-late",
+      "asks-approval",
+      "finished-early",
+      "working",
+    ]);
     expect(off.workingCount).toBe(0);
   });
 });

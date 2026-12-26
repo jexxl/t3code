@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
+import { inboxActiveOrder } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
   activeOrderKeyAt,
@@ -60,8 +61,12 @@ export type OrderRow = Pick<
   | "pinnedAt"
 > &
   // A group member's move is dated, so it does not drag members created before it.
-  Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
-  Partial<Pick<EnvironmentThreadShell, "group">>;
+  Partial<
+    Pick<
+      EnvironmentThreadShell,
+      "activeOrderAt" | "group" | "latestRun" | "latestUserAuthoredMessageAt"
+    >
+  >;
 
 /**
  * The list keeps a group's members together at its first member's place, so
@@ -143,7 +148,7 @@ function sortKeys(
   context: readonly OrderRow[] = rows,
 ): ReadonlyMap<OrderRow, string | null> {
   return section === "active"
-    ? activeSortKeys(rows, undefined, context)
+    ? activeSortKeys(rows, inboxActiveOrder(), context)
     : new Map(rows.map((row) => [row, storedKey(row, section)]));
 }
 
