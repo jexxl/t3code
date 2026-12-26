@@ -984,6 +984,26 @@ function useChatMarkdownState(
       input: { cwd: filePath, editor: "file-manager", reveal: true },
     });
   };
+  const openFileInDefaultApp = (filePath: string) => {
+    if (environmentId === null) {
+      return Promise.resolve(
+        AsyncResult.failure<void, PreferredEditorEnvironmentRequiredError>(
+          Cause.fail(new PreferredEditorEnvironmentRequiredError({ targetPath: filePath })),
+        ),
+      );
+    }
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      return Promise.resolve(
+        AsyncResult.failure<void, Error>(
+          Cause.fail(new Error(gt`This connection cannot open files on this environment.`)),
+        ),
+      );
+    }
+    return openInEditor({
+      environmentId,
+      input: { cwd: filePath, editor: "file-manager", position: {} },
+    });
+  };
   const handleCopy = (event: ReactClipboardEvent<HTMLElement>) => {
     const selection = event.currentTarget.ownerDocument.getSelection();
     if (!selection || selection.isCollapsed || !event.clipboardData) return;
@@ -1306,6 +1326,11 @@ function useChatMarkdownState(
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
         threadRef={threadRef}
+        onOpenDefault={
+          canUseShellActions && !canOpenApp && availableEditors.includes("file-manager")
+            ? async () => openFileInDefaultApp((await resolveHostPath()).absolutePath)
+            : undefined
+        }
         onOpen={
           canOpenApp
             ? async () =>
