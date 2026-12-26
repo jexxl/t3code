@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 0.1.17-fork.1). Defaults to <package.json>-fork.<run_number>."
-        required: false
+        description: "Release version without leading v (e.g. 0.1.18-fork.1)."
+        required: true
         type: string
   push:
     tags:
@@ -52,8 +52,8 @@ jobs:
           elif [[ -n "$INPUT_VERSION" ]]; then
             version="${INPUT_VERSION#v}"
           else
-            base_version="$(jq -r '.version' apps/server/package.json)"
-            version="${base_version}-fork.${GITHUB_RUN_NUMBER}"
+            echo "Manual workflow_dispatch requires an explicit version input (e.g. 0.1.18-fork.1)." >&2
+            exit 1
           fi
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid version: $version" >&2

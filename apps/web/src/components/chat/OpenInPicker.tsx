@@ -15,7 +15,7 @@ import {
   openRemoteEditorUrl,
   useRemoteCapableEditors,
   useRemoteOpenHint,
-  useRemoteOpenState,
+  useRemoteOpenResolution,
 } from "../../remoteOpen";
 import { environmentCatalog } from "../../connection/catalog";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
@@ -85,7 +85,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
-  const remote = useRemoteOpenState(environmentId);
+  const { state: remote, isResolved: remoteResolved } = useRemoteOpenResolution(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
@@ -139,6 +139,7 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const canOpenInDefaultApp =
     openInCwdIsFile &&
+    remoteResolved &&
     remote.mode === "local-exec" &&
     canOpenEditor &&
     availableEditors.includes("file-manager");
