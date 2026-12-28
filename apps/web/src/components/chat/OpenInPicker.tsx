@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -15,7 +19,7 @@ import {
   openRemoteEditorUrl,
   useRemoteCapableEditors,
   useRemoteOpenHint,
-  useRemoteOpenState,
+  useRemoteOpenResolution,
 } from "../../remoteOpen";
 import { environmentCatalog } from "../../connection/catalog";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
@@ -23,6 +27,7 @@ import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 import { Group, GroupSeparator } from "../ui/group";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuShortcut, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { useShiftHeld } from "~/shortcutModifierState";
 import { announce } from "~/lib/announce";
@@ -87,7 +92,10 @@ export const OpenInPicker = memo(function OpenInPicker({
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
-  const remote = useRemoteOpenState(environmentId);
+  const openInDefaultAppMutation = useAtomCommand(shellEnvironment.openInEditor, {
+    reportFailure: false,
+  });
+  const { state: remote, isResolved: remoteResolved } = useRemoteOpenResolution(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
@@ -139,6 +147,40 @@ export const OpenInPicker = memo(function OpenInPicker({
     return (await result)._tag === "Success";
   };
 
+  const canOpenInDefaultApp =
+    openInCwdIsFile &&
+    remoteResolved &&
+    remote.mode === "local-exec" &&
+    canOpenEditor &&
+    availableEditors.includes("file-manager");
+
+  const openInDefaultApp = async (): Promise<boolean> => {
+    if (!openInCwd || !canOpenInDefaultApp) return false;
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+    const reportFailure = (error: unknown) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Unable to open file`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
+        }),
+      );
+      return false;
+    };
+    return openInDefaultAppMutation({
+      environmentId,
+      input: {
+        cwd: openInCwd,
+        editor: "file-manager",
+        position: {},
+      },
+    }).then((result) => {
+      if (result._tag === "Success") return true;
+      if (isAtomCommandInterrupted(result)) return false;
+      return reportFailure(squashAtomCommandFailure(result));
+    }, reportFailure);
+  };
+
   const backgroundThread = use(BackgroundThreadContext);
   const [hovered, setHovered] = useState(false);
   const [keyboardFocused, setKeyboardFocused] = useState(false);
@@ -170,7 +212,20 @@ export const OpenInPicker = memo(function OpenInPicker({
         <MenuItem disabled>{unavailableReason}</MenuItem>
       ) : (
         <>
-          {options.length === 0 && (
+          {canOpenInDefaultApp && (
+            <MenuItem
+              disabled={!openInCwd || !canOpenEditor}
+              onClick={() => {
+                void openInDefaultApp();
+              }}
+            >
+              <SquareArrowOutUpRightIcon aria-hidden="true" className="text-muted-foreground" />
+              <MenuItemLabel>
+                <T>Open in default app</T>
+              </MenuItemLabel>
+            </MenuItem>
+          )}
+          {options.length === 0 && !canOpenInDefaultApp && (
             <MenuItem disabled>
               <T>No installed editors found</T>
             </MenuItem>
