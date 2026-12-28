@@ -124,14 +124,30 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
 }
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
+const SINGLE_TILDE_EXTENSIONS: MarkdownExtensions = { singleTilde: true };
+const singleTildeExtensions = new WeakMap<MarkdownExtensions, MarkdownExtensions>();
 const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
+
+/** Kept per extension object, so PR and issue segments share a renderer parse cache with single-tilde enabled. */
+export function pullRequestSingleTildeExtensions(
+  extensions: MarkdownExtensions | undefined,
+): MarkdownExtensions {
+  if (extensions === undefined) return SINGLE_TILDE_EXTENSIONS;
+  if (extensions.singleTilde === true) return extensions;
+  let withSingleTilde = singleTildeExtensions.get(extensions);
+  if (withSingleTilde === undefined) {
+    withSingleTilde = { ...extensions, singleTilde: true };
+    singleTildeExtensions.set(extensions, withSingleTilde);
+  }
+  return withSingleTilde;
+}
 
 /** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */
 export function pullRequestFootnoteExtensions(
   extensions: MarkdownExtensions | undefined,
   footnotes: FootnoteMode,
 ): MarkdownExtensions {
-  const base = extensions ?? NO_EXTENSIONS;
+  const base = pullRequestSingleTildeExtensions(extensions);
   let byMode = footnoteExtensions.get(base);
   if (byMode === undefined) footnoteExtensions.set(base, (byMode = new Map()));
   let withMode = byMode.get(footnotes);
@@ -172,11 +188,11 @@ const PREVIEW_MARKDOWN = {
   breaks: false,
   escapeHtml: false,
   insights: false,
-  extensions: NO_EXTENSIONS,
+  extensions: { singleTilde: true },
 };
 const EMOJI_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
-  extensions: { githubEmoji: true },
+  extensions: { githubEmoji: true, singleTilde: true },
 };
 
 /** Tags whose text a one-line preview keeps apart from its neighbours. */
