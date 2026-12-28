@@ -19,6 +19,7 @@ import { markdownImageSource } from "../chat/ChatMarkdownMedia";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
   pullRequestFootnoteExtensions,
+  pullRequestSingleTildeExtensions,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "./pullRequestMarkdown.logic";
@@ -161,11 +162,11 @@ function PullRequestBodySegmentView({
         pullRequestPanelRef={threadRef ?? listPanelRef}
         projectId={context?.projectId}
         environmentId={environmentId}
-        {...(segment.kind === "markdown" && segment.footnotes
-          ? { extensions: pullRequestFootnoteExtensions(context?.extensions, segment.footnotes) }
-          : context
-            ? { extensions: context.extensions }
-            : {})}
+        extensions={
+          segment.kind === "markdown" && segment.footnotes
+            ? pullRequestFootnoteExtensions(context?.extensions, segment.footnotes)
+            : pullRequestSingleTildeExtensions(context?.extensions)
+        }
         lineBreaks={lineBreaks}
         sourceControlContent
         sourceControlMediaRepository={repository}

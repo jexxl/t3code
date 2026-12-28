@@ -252,7 +252,12 @@ export function markdownPlainText(
   markdown: string,
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ): string {
-  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
+  return markdownNodeText(
+    markdownTree(renderCodexDirectivesForCopy(markdown), {
+      ...options,
+      singleTilde: options?.singleTilde ?? false,
+    }),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -265,7 +270,10 @@ function markdownMinimapPreview(
 ) {
   if (markdown === null) return null;
   const end = splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500;
-  const tree = markdownTree(renderCodexDirectivesForCopy(markdown.slice(0, end)), options);
+  const tree = markdownTree(renderCodexDirectivesForCopy(markdown.slice(0, end)), {
+    ...options,
+    singleTilde: options?.singleTilde ?? false,
+  });
   const unfinished =
     markdown.length > end
       ? tree.children.findLast(
