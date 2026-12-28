@@ -652,6 +652,7 @@ describe("sidebar render isolation", () => {
     const threads = ["aa", "ba", "ca", "da"].map((activeOrderKey, index) => ({
       ...threadShell(activeProject.id, index),
       activeOrderKey,
+      activeOrderAt: "2026-01-01T00:00:00.000Z",
     }));
     const keys = threads.map((thread) =>
       scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
@@ -815,6 +816,7 @@ describe("sidebar settle sweep", () => {
     const threads = ["aa", "ba", "ca", "da"].map((activeOrderKey, index) => ({
       ...threadShell(activeProject.id, index),
       activeOrderKey,
+      activeOrderAt: "2026-01-01T00:00:00.000Z",
     }));
     const keys = threads.map((thread) =>
       scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),

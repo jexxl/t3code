@@ -1,6 +1,8 @@
 import * as Cause from "effect/Cause";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
+import type { EnvironmentThreadShell } from "./models.ts";
+import { hasEffectiveManualActiveOrder } from "./threadInbox.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
@@ -61,7 +63,11 @@ export type ThreadUndoSource = {
   readonly pinnedAt?: string | null;
   readonly pinOrderKey?: string | null;
   readonly activeOrderKey?: string | null;
+  readonly activeOrderAt?: string | null;
+  readonly createdAt?: string;
   readonly unsettledAt?: string | null;
+  readonly latestUserAuthoredMessageAt?: string | null;
+  readonly group?: EnvironmentThreadShell["group"];
 } & Partial<ThreadSnoozeShell>;
 
 export function planThreadUndo(
@@ -98,8 +104,9 @@ export function planThreadUndo(
   if (action === "unpin") return [pin, ...snooze];
   // Settling clears the pin and the manual active position; a pinned thread keeps both for unpin.
   // The server rejects active reorders while pinned, so the active order goes first.
+  // Skip expired manual keys so undoing settle does not re-stamp an old position over newer replies.
   const active: ThreadUndoStep[] =
-    thread?.activeOrderKey != null
+    thread != null && thread.activeOrderKey != null && hasEffectiveManualActiveOrder(thread)
       ? [{ action: "reorderActive", orderKey: thread.activeOrderKey }]
       : [];
   const placement = thread?.pinnedAt != null ? [...active, pin] : active;
