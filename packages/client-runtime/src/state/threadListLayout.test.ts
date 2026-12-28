@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
-import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
+import { sortInboxThreadsByReturn } from "./threadInbox.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
   buildThreadListItems,
@@ -235,23 +235,25 @@ describe("buildThreadListItems", () => {
 
   it("sorts pinned and active threads once per shell update for move order and layout", () => {
     const at = (minute: number) => `2026-06-01T${String(minute).padStart(2, "0")}:00:00.000Z`;
-    // Only the section sorts read order keys here, so key reads count sort passes.
+    // Grouped rows evaluate arrangedInboxKey on every active sort pass (outside the inboxKeys
+    // cache), so key reads count actual sort passes across move order and layout.
     const keyReads = { pinned: 0, active: 0 };
+    const trackOrderKeys = <T extends object>(thread: T): T =>
+      Object.defineProperties(thread, {
+        pinOrderKey: { get: () => (keyReads.pinned++, null) },
+        activeOrderKey: { get: () => (keyReads.active++, null) },
+      });
+    const activeGroup = { id: "g", name: "Group" };
     const threads = Array.from({ length: 12 }, (_, index) =>
-      Object.defineProperties(
-        {
-          ...active!,
-          id: ThreadId.make(`thread-${index}`),
-          createdAt: at(index),
-          updatedAt: at(index),
-          pinnedAt: index < 4 ? at(index) : null,
-          settledOverride: index >= 9 ? ("settled" as const) : null,
-        },
-        {
-          pinOrderKey: { get: () => (keyReads.pinned++, null) },
-          activeOrderKey: { get: () => (keyReads.active++, null) },
-        },
-      ),
+      trackOrderKeys({
+        ...active!,
+        id: ThreadId.make(`thread-${index}`),
+        createdAt: at(index),
+        updatedAt: at(index),
+        pinnedAt: index < 4 ? at(index) : null,
+        settledOverride: index >= 9 ? ("settled" as const) : null,
+        group: index === 4 || index === 5 ? activeGroup : null,
+      }),
     );
     const shellUpdate = (input: typeof threads) => {
       keyReads.pinned = 0;
@@ -270,11 +272,14 @@ describe("buildThreadListItems", () => {
     };
     shellUpdate(threads);
     const updated = threads.map((thread) =>
-      thread.id === "thread-6" ? { ...thread, title: "Renamed" } : thread,
+      thread.id === "thread-6" ? trackOrderKeys({ ...thread, title: "Renamed" }) : thread,
     );
     const { order, layout, reads } = shellUpdate(updated);
+    const freshSlice = updated
+      .map((thread) => (thread.id === "thread-6" ? trackOrderKeys({ ...thread }) : thread))
+      .slice(4, 9);
     keyReads.active = 0;
-    sortActiveThreadsByOrderKey(updated.slice(4, 9), undefined, updated);
+    sortInboxThreadsByReturn(freshSlice, undefined, updated);
     expect(
       [reads.pinned, reads.active],
       "order key reads by pinned and active sorts for one shell update",

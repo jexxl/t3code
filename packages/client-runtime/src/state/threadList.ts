@@ -27,7 +27,6 @@ import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
-  sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
   type SettledThreadTimestampInput,
@@ -107,7 +106,7 @@ export function createMemoizedSectionThreadSorters<T extends PartitionableThread
   return {
     pinned: reuseLastSort<T>((threads) => sortPinnedThreadsByOrderKey(threads)),
     active: reuseLastSort<T>((threads, context) =>
-      sortActiveThreadsByOrderKey(threads, undefined, context),
+      sortInboxThreadsByReturn(threads, undefined, context),
     ),
   };
 }
@@ -293,10 +292,10 @@ export function partitionThreadList<T extends PartitionableThread>(
   const activeThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : adjacentGroupMembers(
-        workingShelfEnabled
+        workingShelfEnabled && input.inboxReturnAt !== undefined
           ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
           : (input.sortSections?.active(active, visibleThreads) ??
-              sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
+              sortInboxThreadsByReturn(active, undefined, visibleThreads)),
         true,
       );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
