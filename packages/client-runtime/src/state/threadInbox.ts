@@ -65,10 +65,18 @@ export function asLaunchingThread<T extends EnvironmentThreadShell>(thread: T): 
 
 type InboxThreadInput = Pick<
   EnvironmentThreadShell,
-  "id" | "environmentId" | "createdAt" | "unsettledAt" | "latestRun"
+  "id" | "environmentId" | "createdAt" | "unsettledAt"
 > &
   Partial<
-    Pick<EnvironmentThreadShell, "activeOrderKey" | "activeOrderAt" | "archivedAt" | "group">
+    Pick<
+      EnvironmentThreadShell,
+      | "activeOrderKey"
+      | "activeOrderAt"
+      | "archivedAt"
+      | "group"
+      | "latestRun"
+      | "latestUserAuthoredMessageAt"
+    >
   >;
 
 const ORDER_CLOCK_SKEW_MS = 60_000;
@@ -88,6 +96,7 @@ function computeInboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: 
   const returnedAt = Math.max(
     toSortableTimestamp(thread.createdAt) ?? 0,
     toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
+    toSortableTimestamp(thread.latestUserAuthoredMessageAt ?? undefined) ?? 0,
     toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
     toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
   );
@@ -99,7 +108,13 @@ function computeInboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: 
   );
 }
 
-function arrangedInboxKey(thread: InboxThreadInput, returnedAt: number): string | null {
+function arrangedInboxKey(
+  thread: {
+    readonly activeOrderKey?: string | null | undefined;
+    readonly activeOrderAt?: string | null | undefined;
+  },
+  returnedAt: number,
+): string | null {
   const orderedAt = toSortableTimestamp(thread.activeOrderAt ?? undefined);
   // No stamp: saved before Working allowed moves, or by a server too old to stamp. Sort by return.
   if (thread.activeOrderKey == null || orderedAt === null || returnedAt > orderedAt) return null;
@@ -109,7 +124,36 @@ function arrangedInboxKey(thread: InboxThreadInput, returnedAt: number): string 
   return thread.activeOrderKey < top ? top : thread.activeOrderKey;
 }
 
-/** Active order with the Working section on: a thread goes to the top when it returns. */
+/** Whether a thread's saved `activeOrderKey` still determines its Active position. */
+export function hasEffectiveManualActiveOrder(thread: {
+  readonly activeOrderKey?: string | null | undefined;
+  readonly activeOrderAt?: string | null | undefined;
+  readonly createdAt?: string | null | undefined;
+  readonly unsettledAt?: string | null | undefined;
+  readonly latestUserAuthoredMessageAt?: string | null | undefined;
+  readonly latestRun?:
+    | {
+        readonly requestedAt?: string | null | undefined;
+        readonly completedAt?: string | null | undefined;
+      }
+    | null
+    | undefined;
+  readonly group?: EnvironmentThreadShell["group"] | undefined;
+}): boolean {
+  if (thread.activeOrderKey == null) return false;
+  if (thread.group != null) return true;
+  if (thread.activeOrderAt === undefined && thread.createdAt === undefined) return true;
+  const returnedAt = Math.max(
+    toSortableTimestamp(thread.createdAt ?? undefined) ?? 0,
+    toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
+    toSortableTimestamp(thread.latestUserAuthoredMessageAt ?? undefined) ?? 0,
+    toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
+    toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
+  );
+  return arrangedInboxKey(thread, returnedAt) !== null;
+}
+
+/** Active order outside boring mode: a thread goes to the top on new activity or return. */
 export function inboxActiveOrder<T extends InboxThreadInput>(
   observedReturnAt?: (thread: T) => number | undefined,
 ): ActiveOrder<T> {
@@ -128,11 +172,14 @@ const originReturns = new Map<string, number>();
 // This client then uses the return it saw before. A client that never saw it uses the formation
 // time: the latest place the thread could have had, and exact when it opened the child mid-run.
 function inboxOriginAt(thread: InboxThreadInput, formedAt: number): number {
+  const userAuthoredAt = toSortableTimestamp(thread.latestUserAuthoredMessageAt ?? undefined) ?? 0;
   const requestedAt = toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0;
   const completedAt = toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0;
   const key = `${thread.environmentId}:${thread.id}:${formedAt}`;
-  if (requestedAt > formedAt || completedAt > formedAt) return originReturns.get(key) ?? formedAt;
-  const returnedAt = requestedAt > completedAt ? requestedAt : completedAt;
+  if (userAuthoredAt > formedAt || requestedAt > formedAt || completedAt > formedAt) {
+    return originReturns.get(key) ?? formedAt;
+  }
+  const returnedAt = Math.max(userAuthoredAt, requestedAt, completedAt);
   if (formedAt !== Number.POSITIVE_INFINITY) originReturns.set(key, returnedAt);
   return returnedAt;
 }
