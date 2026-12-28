@@ -51,6 +51,7 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
+  onOpenDefault?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenInPanel: (panelPath: string, isDirectory: boolean) => void;
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
@@ -83,6 +84,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   theme,
   threadRef,
   onOpen,
+  onOpenDefault,
   onOpenInPanel,
   resolveOpenInDiff,
   openInEditorMenuLabel,
@@ -125,6 +127,44 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       } catch (cause) {
         reportMarkdownActionFailure(
           { operation: "open-file-in-editor", target: targetPath },
+          cause,
+        );
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Unable to open file`,
+            description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+          }),
+        );
+      }
+    })();
+  };
+
+  const handleOpenInDefaultApp = () => {
+    if (!onOpenDefault) {
+      return;
+    }
+    void (async () => {
+      try {
+        const result = await onOpenDefault();
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+          return;
+        }
+        reportMarkdownActionFailure(
+          { operation: "open-file-in-default-app", target: targetPath },
+          result.cause,
+        );
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Unable to open file`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
+          }),
+        );
+      } catch (cause) {
+        reportMarkdownActionFailure(
+          { operation: "open-file-in-default-app", target: targetPath },
           cause,
         );
         toastManager.add(
@@ -273,6 +313,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         [
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt`Preview media` }] as const) : []),
           ...(openInDiff ? ([{ id: "open-in-diff", label: gt`Open diff` }] as const) : []),
+          ...(onOpenDefault && !isDirectory
+            ? ([{ id: "open-default", label: gt`Open in default app` }] as const)
+            : []),
           ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt`Open in integrated browser` }] as const)
@@ -298,6 +341,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
       if (clicked === "open-in-diff") {
         openInDiff?.();
+        return;
+      }
+      if (clicked === "open-default") {
+        handleOpenInDefaultApp();
         return;
       }
       if (clicked === "open") {
@@ -489,6 +536,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.threadRef === next.threadRef &&
     previous.isAppBundle === next.isAppBundle &&
     previous.onOpen === next.onOpen &&
+    previous.onOpenDefault === next.onOpenDefault &&
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.resolveOpenInDiff === next.resolveOpenInDiff &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
