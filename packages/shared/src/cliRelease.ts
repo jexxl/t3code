@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+const CLI_RELEASE_REPOSITORY = "jexxl/t3code";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
@@ -124,6 +124,17 @@ export function updateFeedFileName(
   return `${channel}.yml`;
 }
 
+const PLAIN_STABLE_VERSION = /^\d+\.\d+\.\d+$/;
+const FORK_STABLE_VERSION = /^(\d+\.\d+\.\d+)-fork\.\d+$/;
+
+/** Whether `version` is at least `floor`, treating `X.Y.Z-fork.N` as meeting its base `X.Y.Z` floor. */
+export function meetsReleaseFloor(version: string, floor: string): boolean {
+  const candidate = PLAIN_STABLE_VERSION.test(floor)
+    ? (FORK_STABLE_VERSION.exec(version)?.[1] ?? version)
+    : version;
+  return compareSemverVersions(candidate, floor) >= 0;
+}
+
 /** Whether a track switch may install `found` after its database check cleared `checked`: any build
  * on the switch's track at least as new, since later releases only add migrations. */
 export function acceptsTrackSwitchRelease(
@@ -133,7 +144,7 @@ export function acceptsTrackSwitchRelease(
 ): boolean {
   return (
     cliReleaseChannelOf(found) === (channel === "nightly" ? "nightly" : "stable") &&
-    compareSemverVersions(found, checked) >= 0
+    meetsReleaseFloor(found, checked)
   );
 }
 

@@ -17,7 +17,7 @@
 # instead of fetching the release again.
 set -eu
 
-repo="pingdotgg/t3code"
+repo="jexxl/t3code"
 base_url="${T3CODE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
 t3_home="${T3CODE_HOME:-$HOME/.t3}"
 case "$t3_home" in
@@ -186,7 +186,7 @@ channel="${T3CODE_CHANNEL:-stable}"
 version="${T3CODE_VERSION:-}"
 if [ -z "$version" ]; then
   case "$channel" in
-    stable) tag_pattern='v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)' ;;
+    stable) tag_pattern='v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(-fork\.[0-9][0-9]*\)\{0,1\}\)' ;;
     nightly | preview) tag_pattern="v\([0-9][^\"]*-${channel}\.[0-9]*\.[0-9]*\)" ;;
     *) fail "T3CODE_CHANNEL must be stable, nightly, or preview" ;;
   esac
@@ -242,8 +242,9 @@ if [ -z "${T3CODE_VERSION:-}${T3CODE_CHANNEL:-}" ] &&
   # Under `curl | sh` stdin is this script, so the launcher must not read it.
   desktop_version="$(NO_COLOR=1 "${bin_dir}/t3" --version </dev/null 2>/dev/null | sed -n 's/^t3 v\([0-9].*\)$/\1/p')"
   desktop_release="$(printf '%s\n' "$desktop_version" | sed -n 's/^\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)\(-.*\)\{0,1\}$/\1/p')"
-  # The default channel only finds plain X.Y.Z, which is newer than its own prereleases.
-  if [ -n "$desktop_release" ] && newer_release "$desktop_release" "$version"; then
+  # Strip any -fork.N suffix so newer_release always compares numeric X.Y.Z segments.
+  version_release="${version%%-*}"
+  if [ -n "$desktop_release" ] && newer_release "$desktop_release" "$version_release"; then
     if "$interactive"; then printf '\r\033[2K' >&2; fi
     printf '  Kept the t3 command from your desktop app: it runs %s, newer than %s.\n  To replace it anyway, set T3CODE_CHANNEL=stable and run this again.\n\n' "$desktop_version" "$version" >&2
     case ":${PATH}:" in

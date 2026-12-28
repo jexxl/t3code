@@ -21,6 +21,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
   it.each([
     // regression: #32897
     ["stable", "1.2.3", 1],
+    ["stable", "1.2.3-fork.1", 0],
     ["nightly", "1.2.4-nightly.20261020.200", 0],
     ["preview", "1.2.4-preview.20261019.50", 0],
   ])("finds %s %s in minified releases after %i HTTP 504s", async (channel, version, failures) => {
@@ -30,10 +31,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
       if (failures-- > 0) return response.writeHead(504).end();
       const url = new URL(request.url ?? "/", "http://fixture");
       const body =
-        url.pathname === "/pingdotgg/t3code/releases/latest" &&
+        url.pathname === "/jexxl/t3code/releases/latest" &&
         request.headers.accept === "application/json"
-          ? { tag_name: "v1.2.3" }
-          : url.pathname === "/repos/pingdotgg/t3code/releases"
+          ? { tag_name: channel === "stable" ? `v${version}` : "v1.2.3" }
+          : url.pathname === "/repos/jexxl/t3code/releases"
             ? {
                 "1": nightlies,
                 "2": [{ tag_name: "v1.2.4-preview.20261019.50" }, { tag_name: "v1.2.3" }],
@@ -272,6 +273,24 @@ echo 'v1.2.4-nightly.20261226.1'
       expect(await NodeFSP.readFile(link, "utf8"), result.output).toBe(desktop);
       expect(result.code, result.output).toBe(0);
       expect(result.output).toContain("it runs 1.2.4-nightly.20261226.1, newer than 1.2.3");
+
+      // A newer desktop release is also kept when the default channel serves X.Y.Z-fork.N.
+      await NodeFSP.writeFile(
+        NodePath.join(tools, "curl"),
+        `#!/bin/sh\nfor out; do :; done\necho '{"tag_name": "v1.2.3-fork.1"}' > "$out"\nprintf 200\n`,
+        { mode: 0o755 },
+      );
+      const forkResult = await installOver({ script: "install.sh", home, binDir, env });
+      expect(await NodeFSP.readFile(link, "utf8"), forkResult.output).toBe(desktop);
+      expect(forkResult.code, forkResult.output).toBe(0);
+      expect(forkResult.output).toContain(
+        "it runs 1.2.4-nightly.20261226.1, newer than 1.2.3-fork.1",
+      );
+      await NodeFSP.writeFile(
+        NodePath.join(tools, "curl"),
+        `#!/bin/sh\nfor out; do :; done\necho '{"tag_name": "v1.2.3"}' > "$out"\nprintf 200\n`,
+        { mode: 0o755 },
+      );
 
       const chosen = await installOver({
         script: "install.sh",

@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf, meetsReleaseFloor } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -282,7 +282,7 @@ export const listen: Effect.Effect<
           // A stable client can update a nightly host without switching tracks. As in
           // the fleet planner, compare only the core version across tracks.
           return desktopUpdateChannelOf(version) === desktopUpdateChannelOf(target)
-            ? compareSemverVersions(version, target) < 0
+            ? !meetsReleaseFloor(version, target)
             : compareSemverVersions(version.replace(/[-+].*$/, ""), target.replace(/[-+].*$/, "")) <
                 0;
         };

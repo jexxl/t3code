@@ -54,7 +54,7 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf, meetsReleaseFloor } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -603,7 +603,7 @@ export const make = Effect.gen(function* () {
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
         if (desktopUpdateChannelOf(version) !== state.channel) return false;
-        if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
+        if (Option.isSome(floor) && !meetsReleaseFloor(version, floor.value)) return false;
         // Manual checks follow the saved track without a reinstall or a downgrade.
         if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
         return (
@@ -889,7 +889,7 @@ export const make = Effect.gen(function* () {
         minimumVersion !== undefined &&
         (state.status !== "available" ||
           state.availableVersion === null ||
-          compareSemverVersions(state.availableVersion, minimumVersion) < 0)
+          !meetsReleaseFloor(state.availableVersion, minimumVersion))
       ) {
         yield* failDownload(`The update feed no longer offers ${minimumVersion}.`);
         return { accepted: true, completed: false };
